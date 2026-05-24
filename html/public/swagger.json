@@ -1,0 +1,284 @@
+{
+    "openapi": "3.0.0",
+    "info": {
+        "title": "Notification Service API",
+        "version": "1.0.0"
+    },
+    "servers": [
+        {
+            "url": "http://localhost/api",
+            "description": "Local Development Server"
+        }
+    ],
+    "paths": {
+        "/v1/notifications/batch": {
+            "post": {
+                "tags": [
+                    "Notifications"
+                ],
+                "summary": "Отправка пакетных уведомлений",
+                "operationId": "65202d82ca2572d53a065af654c391ac",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "properties": {
+                                    "recipients": {
+                                        "description": "ID подписчиков ",
+                                        "type": "array",
+                                        "items": {
+                                            "type": "integer"
+                                        }
+                                    },
+                                    "channel": {
+                                        "description": "Какой канал использовать для отправки уведомления",
+                                        "type": "string",
+                                        "enum": [
+                                            "SMS",
+                                            "EMAIL"
+                                        ]
+                                    },
+                                    "message": {
+                                        "description": "Текст сообщения",
+                                        "type": "string"
+                                    },
+                                    "priority": {
+                                        "description": "Приоритет уведомления (1-10), по умолчанию 2, 10 - для неотложных)",
+                                        "type": "integer",
+                                        "nullable": true
+                                    },
+                                    "transactional": {
+                                        "description": "Флаг транзакционности (если true, приоритет будет 10 независимо от указанного)",
+                                        "type": "boolean",
+                                        "nullable": true
+                                    }
+                                },
+                                "type": "object"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "202": {
+                        "description": "Accepted",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "jobId": {
+                                            "description": "ID первой задачи в очереди, если была успешно поставлена",
+                                            "type": "integer",
+                                            "nullable": true
+                                        },
+                                        "enqueued": {
+                                            "description": "Количество поставленных в очередь уведомлений",
+                                            "type": "integer"
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/v1/notifications/{subscriber_id}": {
+            "get": {
+                "tags": [
+                    "Notifications"
+                ],
+                "summary": "Получить уведомления подписчика",
+                "operationId": "510a0bf99022f4d63c0d9192cfd7e7ba",
+                "parameters": [
+                    {
+                        "name": "subscriber_id",
+                        "in": "path",
+                        "description": "ID подписчика",
+                        "required": true,
+                        "schema": {
+                            "type": "integer"
+                        }
+                    },
+                    {
+                        "name": "page",
+                        "in": "query",
+                        "description": "Номер страницы для пагинации",
+                        "required": false,
+                        "schema": {
+                            "type": "integer",
+                            "default": 1
+                        }
+                    },
+                    {
+                        "name": "per_page",
+                        "in": "query",
+                        "description": "Количество уведомлений на странице для пагинации",
+                        "required": false,
+                        "schema": {
+                            "type": "integer",
+                            "default": 15
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Success",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "subscriberId": {
+                                            "description": "ID подписчика",
+                                            "type": "integer"
+                                        },
+                                        "notifications": {
+                                            "type": "array",
+                                            "items": {
+                                                "properties": {
+                                                    "id": {
+                                                        "description": "ID уведомления",
+                                                        "type": "integer"
+                                                    },
+                                                    "channel": {
+                                                        "description": "Канал уведомления",
+                                                        "type": "string",
+                                                        "enum": [
+                                                            "SMS",
+                                                            "EMAIL"
+                                                        ]
+                                                    },
+                                                    "message": {
+                                                        "description": "Текст сообщения",
+                                                        "type": "string"
+                                                    },
+                                                    "recipient_id": {
+                                                        "description": "ID получателя",
+                                                        "type": "integer"
+                                                    },
+                                                    "status": {
+                                                        "description": "Статус уведомления",
+                                                        "type": "string",
+                                                        "enum": [
+                                                            "IN_QUEUE",
+                                                            "SEND",
+                                                            "DELIVERED",
+                                                            "FAIL"
+                                                        ]
+                                                    },
+                                                    "priority": {
+                                                        "description": "Приоритет уведомления",
+                                                        "type": "integer"
+                                                    },
+                                                    "created_at": {
+                                                        "description": "Дата создания",
+                                                        "type": "string",
+                                                        "format": "date-time"
+                                                    },
+                                                    "updated_at": {
+                                                        "description": "Дата обновления",
+                                                        "type": "string",
+                                                        "format": "date-time"
+                                                    }
+                                                },
+                                                "type": "object"
+                                            }
+                                        },
+                                        "current_page": {
+                                            "description": "Номер текущей страницы",
+                                            "type": "integer"
+                                        },
+                                        "per_page": {
+                                            "description": "Количество уведомлений на странице",
+                                            "type": "integer"
+                                        },
+                                        "total": {
+                                            "description": "Общее количество уведомлений",
+                                            "type": "integer"
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/v1/jobs/{job_id}": {
+            "get": {
+                "tags": [
+                    "Jobs"
+                ],
+                "summary": "Получить статус задачи",
+                "operationId": "7c9efd0e6036ecd85f271db25d36eae9",
+                "parameters": [
+                    {
+                        "name": "job_id",
+                        "in": "path",
+                        "description": "ID задачи в очереди",
+                        "required": true,
+                        "schema": {
+                            "type": "integer"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Статус задачи",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "jobId": {
+                                            "description": "ID задачи в очереди",
+                                            "type": "integer"
+                                        },
+                                        "status": {
+                                            "description": "Статус задачи",
+                                            "type": "string",
+                                            "enum": [
+                                                "IN_QUEUE",
+                                                "SEND",
+                                                "DELIVERED",
+                                                "FAIL"
+                                            ]
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Job not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "message": {
+                                            "description": "Задача не найдена",
+                                            "type": "string"
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    "tags": [
+        {
+            "name": "Notifications",
+            "description": "Notifications"
+        },
+        {
+            "name": "Jobs",
+            "description": "Jobs"
+        }
+    ]
+}

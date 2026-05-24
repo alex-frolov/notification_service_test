@@ -1,0 +1,11 @@
+includes:
+    - vendor/nunomaduro/larastan/extension.neon
+
+parameters:
+    level: 6
+    paths:
+        - app
+        - tests
+    excludePaths:
+        - tests/Integration
+    tmpDir: storage/framework/cache/phpstan
