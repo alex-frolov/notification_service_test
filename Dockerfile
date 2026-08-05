@@ -1,9 +1,9 @@
 FROM php:8.5-fpm-alpine
 
-ENV LANGUAGE=ru_RU.UTF-8
-ENV LC_ALL=ru_RU.UTF-8
-ENV LC_CTYPE=ru_RU.UTF-8
-ENV LANG=ru_RU.UTF-8
+ENV LANGUAGE=en_US.UTF-8
+ENV LC_ALL=en_US.UTF-8
+ENV LC_CTYPE=en_US.UTF-8
+ENV LANG=en_US.UTF-8
 
 # Install system dependencies
 RUN apk add --no-cache \
@@ -32,8 +32,8 @@ RUN pecl install amqp && docker-php-ext-enable amqp
 # Create directories
 RUN mkdir -p /var/run/nginx /var/log/nginx /var/lib/nginx/tmp /app/storage/framework/cache/data /app/storage/logs
 
-# Copy application code
-COPY html/ /app
+# Copy application code (dockerignore excludes tooling)
+COPY . /app
 
 # Copy nginx configuration
 COPY docker/nginx.conf /etc/nginx/nginx.conf

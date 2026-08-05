@@ -9,8 +9,8 @@ services:
     restart: unless-stopped
     working_dir: /app
     volumes:
-      - ./html:/app
-      - ./html:/var/www/html
+      - .:/app
+      - .:/var/www/html
     networks:
       - appnet
     environment:
@@ -38,7 +38,7 @@ services:
       - "80:80"
     volumes:
       - ./docker/nginx.conf:/etc/nginx/nginx.conf
-      - ./html:/app
+      - .:/app
     networks:
       - appnet
     depends_on:

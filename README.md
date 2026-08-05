@@ -1,198 +1,144 @@
-# Микросервис уведомлений (Notification Service)
+# Notification Service
 
-Проект микросервиса уведомлений на базе Laravel с использованием Docker-контейнеров.
+[![CI](https://github.com/alex-frolov/notification-service/actions/workflows/ci.yml/badge.svg)](https://github.com/alex-frolov/notification-service/actions/workflows/ci.yml)
+[![PHP](https://img.shields.io/badge/PHP-8.5-8892BF)](https://www.php.net)
+[![Laravel](https://img.shields.io/badge/Laravel-13-FF2D20)](https://laravel.com)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-## Технологический стек
+Asynchronous notification microservice: batch delivery of SMS and email messages with priority queues, Redis-based deduplication, dead-letter handling, and full status audit trail.
 
-- **PHP 8.5** и **Laravel 13**
-- **PostgreSQL** 13+ (база данных)
-- **RabbitMQ** 3+ (брокер сообщений с поддержкой приоритетов)
-- **Redis** 6+ (кэширование и дедупликация)
-- **Nginx** (веб-сервер)
-- **Docker** и **Docker Compose** (оркестрация)
+Built as a reference for a common production pattern: **HTTP API → message broker → worker → provider adapters**, with at-least-once semantics and exactly-once behavior at the business-logic level.
 
-## Быстрый старт
+## Stack
 
-### 1. Сборка образа
+| Layer | Technology |
+|---|---|
+| Language | PHP 8.5 |
+| Framework | Laravel 13 |
+| Database | PostgreSQL 13+ |
+| Broker | RabbitMQ 3+ (`x-max-priority=10`, DLX) |
+| Cache / dedup | Redis 6+ |
+| Web server | Nginx + PHP-FPM (Supervisor) |
+| Infra | Docker / Docker Compose |
 
-```bash
-docker build -t notification-service .
+## Architecture
+
+```
+Client ── POST /api/v1/notifications/batch ──▶ API (Laravel 13)
+        │
+        ├─ Validation (recipients, channel, message)
+        ├─ Rate limit (throttle middleware)
+        ├─ Persist Notification (status: in_queue)
+        └─ Publish to RabbitMQ ──▶ notifications queue (x-max-priority=10)
+                                          │
+                                          ▼
+                              Queue worker (queue:work)
+                                          │
+                       ┌──────────────────┼───────────────────┐
+                       ▼                  ▼                   ▼
+              Deduplication         Provider factory      Status service
+              (Redis: dedup:hash)   (Strategy: SMS/       (Notification +
+                                    Email adapters)       status log)
+                                                               │
+                                                               ▼
+                                                    NotificationStatusLog
+                                                           (PostgreSQL)
 ```
 
-### 2. Запуск всех контейнеров
+Message lifecycle: `in_queue → sended → delivered | fail`. Every transition is recorded in `notification_status_log` — a full audit trail per notification.
+
+### Key design decisions
+
+- **Async processing via RabbitMQ** — the API never blocks on provider calls; it enqueues and returns `202 Accepted` with a job ID.
+- **Priority queues** (`x-max-priority=10`) — transactional messages (OTP, urgent) jump ahead of bulk marketing.
+- **Deduplication (Redis)** — identical payloads are skipped; the original delivery result is reused (idempotent batch retries).
+- **Dead Letter Queue** — after `--tries` is exhausted, messages land in `notifications.failed` via DLX for manual inspection.
+- **Provider adapters (Strategy pattern)** — `MessageProviderFactory` selects SMS/Email implementations; mocks included for local testing, real gateways plug in behind the same interface.
+- **Status audit trail** — every state change is persisted, enabling reconciliation and business reporting.
+- **Rate limiting** — per-IP throttle on the API, tuned via `NOTIFICATION_RATE_LIMIT_MAX` / `NOTIFICATION_RATE_LIMIT_DECAY`.
+
+## API
+
+All endpoints are mounted under `/api`. OpenAPI (Swagger) spec is generated with `swagger-php` and available at `GET /swagger.json` (Swagger UI: `/api-docs`).
+
+| Method | Path | Description |
+|---|---|---|
+| `POST` | `/api/v1/notifications/batch` | Enqueue a batch of notifications (202 Accepted) |
+| `GET` | `/api/v1/notifications/{subscriber_id}` | Notification history for a subscriber |
+| `GET` | `/api/v1/jobs/{job_id}` | Status of an enqueued job |
+| `GET` | `/up` | Health check (Laravel) |
+
+### Example
+
+```bash
+curl -X POST http://localhost/api/v1/notifications/batch \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "recipients": [1, 2],
+    "channel": "SMS",
+    "message": "Your order has shipped",
+    "priority": 5,
+    "transactional": false
+  }'
+```
+
+Response: `202 Accepted` with `{ "jobId": 123, "enqueued": 2 }`.
+
+## Quick start
 
 ```bash
 docker-compose up --build -d
-```
-
-Приложение будет доступно по адресу: http://localhost
-Админка RabbitMQ: http://localhost:15672 (`notification_user` / `notification_password`)
-
-### 3. Установка зависимостей Composer
-
-```bash
 docker-compose run --rm app composer install
-```
-
-### 4. Выполнение миграций
-
-```bash
 docker-compose run --rm app php artisan migrate --force
-```
-
-### 5. Инициализация RabbitMQ (объявление exchange, очередей, DLX)
-
-```bash
 docker-compose run --rm app php artisan rabbitmq:setup-queue
-```
-
-### 6. Запуск воркеров
-
-```bash
 docker-compose exec -d app php artisan queue:work --queue=notifications --tries=5 --timeout=120
-```
-
-### 7. Генерация Swagger-документации
-
-```bash
-docker-compose exec app php artisan app:swagger-generate
-```
-
-Swagger UI будет доступен по адресу: http://localhost/api-docs
-JSON-схема: http://localhost/swagger.json
-Локальный файл спецификации: `./html/public/swagger.json`
-
-### 8. Запуск тестов
-
-```bash
 docker-compose run --rm app php artisan test
 ```
 
-## Структура проекта
-
-```
-.
-├── docker/               # Конфигурация Docker-сервисов
-│   ├── nginx.conf        # Конфигурация Nginx
-│   └── supervisord.conf  # Конфигурация Supervisor
-├── html/                 # Код Laravel-приложения
-│   └── .env              # Переменные окружения
-├── docker-compose.yml    # Оркестрация контейнеров
-├── Dockerfile            # Сборка PHP-образа
-├── init.sh               # Скрипт полной инициализации
-└── README.md             # Этот файл
-```
-
-## Сервисы в docker-compose.yml
-
-### app
-- Laravel-приложение на PHP 8.5-FPM
-- Подключен к сети `appnet`
-- Зависит от PostgreSQL, RabbitMQ и Redis
-
-### nginx
-- Веб-сервер Nginx
-- Проксирует запросы на PHP-FPM (порт 9000)
-- Отдает файлы из директории `html/public`
-
-### postgres
-- База данных PostgreSQL 13
-- База данных: `notification_db`
-- Пользователь: `notification_user`
-- Пароль: `notification_password`
-
-### rabbitmq
-- Брокер сообщений RabbitMQ 3
-- Включен механизм приоритетов
-- Админка доступна на порту 15672
-- Виртуальный хост: `notification_vhost`
-
-### redis
-- Сервер Redis 6
-- Используется для кэширования и дедупликации
-
-## Остановка и очистка
-
-```bash
-docker-compose down       # остановка контейнеров
-docker-compose down -v    # остановка + удаление томов БД
-```
-
-## Полная автоматическая инициализация
+Or run the full pipeline (build → services → migrations → RabbitMQ topology → worker → seed data → tests) with one command:
 
 ```bash
 bash init.sh
 ```
 
-Скрипт выполнит: сборку контейнеров → ожидание сервисов → создание тестовой БД → composer install → миграции (основная и тестовая БД) → настройку RabbitMQ → запуск воркера → наполнение тестовыми данными → запуск тестов.
+- App: `http://localhost`
+- RabbitMQ management: `http://localhost:15672` (`notification_user` / `notification_password`)
+- Swagger UI: `http://localhost/api-docs`
 
-## Дополнительные команды
-
-| Команда | Описание |
-|---|---|
-| `docker-compose logs -f [service]` | Просмотр логов |
-| `docker-compose run --rm app composer require <package>` | Установка пакета |
-| `docker-compose run --rm app php artisan key:generate` | Генерация ключа |
-| `docker-compose restart [service]` | Перезапуск сервиса |
-
-## API
-
-### Массовая рассылка уведомлений
+## Repository layout
 
 ```
-POST /api/v1/notifications/batch
-Content-Type: application/json
+.
+├── app/
+│   ├── Enums/            # Channel, Status
+│   ├── Jobs/             # NotificationJob (RabbitMQ consumer)
+│   ├── Middleware/       # DeduplicationMiddleware
+│   ├── Services/         # NotificationService, MessageProviderFactory, providers
+│   └── UseCases/         # SendBatchNotification, GetJobStatus, GetSubscriberNotifications
+├── docker/               # nginx + supervisor configs
+├── routes/api.php        # API routes
+├── tests/                # PHPUnit feature tests
+├── docker-compose.yml
+├── Dockerfile
+├── init.sh               # full local bootstrap
+└── seed-recipients.sh    # sample recipients for local testing
 ```
 
-Тело запроса:
+## Local quality checks
 
-```json
-{
-  "recipients": [1, 2, 3],
-  "channel": "SMS",
-  "message": "Текст уведомления"
-}
+```bash
+composer lint      # Laravel Pint
+composer phpstan   # PHPStan
+composer test      # PHPUnit
+composer check     # lint + phpstan + test
 ```
 
-Параметры:
-- `recipients` — массив идентификаторов получателей
-- `channel` — канал связи: `SMS` или `Email`
-- `message` — текст сообщения
+## ADR
 
-Сообщения попадают в очередь RabbitMQ и обрабатываются асинхронно воркером.
+- [ADR-001: Async delivery via RabbitMQ with at-least-once semantics](docs/adr/001-async-delivery.md)
+- [ADR-002: Redis-based deduplication for idempotent batch retries](docs/adr/002-deduplication.md)
+- [ADR-003: Provider adapters behind a factory (Strategy)](docs/adr/003-provider-adapters.md)
 
-### Статусы доставки уведомлений
+## License
 
-Уведомление проходит следующие статусы:
-
-| Статус | Описание |
-|---|---|
-| `in_queue` | Сообщение принято и ожидает отправки |
-| `sended` | Передано шлюзу/провайдеру |
-| `delivered` | Подтверждено провайдером |
-| `fail` | Ошибка доставки (несуществующий номер/email и т.д.) |
-
-### Получение истории уведомлений подписчика
-
-```
-GET /api/v1/recipients/{id}/notifications
-```
-
-Возвращает список всех уведомлений для указанного получателя с их текущими статусами.
-
-## Надёжность доставки
-
-- **At-least-once**: Сообщения не теряются при сбоях — воркер подтверждает обработку только после успешного сохранения результата.
-- **Exactly-once на уровне бизнес-логики**: Дедупликация через Redis предотвращает повторную обработку одного и того же сообщения.
-- **Retry-механизмы**: При временной недоступности шлюзов воркер автоматически повторяет отправку (настраивается через `--tries`). После исчерпания попыток сообщение перемещается в Dead Letter Queue (`notifications.failed`).
-
-## Моки внешних шлюзов
-
-Для имитации работы реальных провайдеров SMS и Email используются классы-заглушки (моки). Они эмулируют отправку и возвращают успех/ошибку без обращений к внешним сервисам. Это позволяет тестировать всю цепочку обработки локально.
-
-## Особенности реализации
-
-- **Приоритизация трафика**: RabbitMQ очередь `notifications` настроена с `x-max-priority=10`. Транзакционные уведомления (коды доступа, срочные изменения) получают наивысший приоритет и обрабатываются вне очереди, обгоняя маркетинговые рассылки.
-- **Dead Letter Queue**: Сообщения, исчерпавшие попытки доставки, перемещаются в `notifications.failed` через DLX.
-- **Дедупликация**: Redis предотвращает повторную отправку одинаковых сообщений (защита от дублирования запросов).
-- **Multistage build**: Dockerfile использует multistage сборку для минимального размера образа.
+[MIT](LICENSE) © 2026 Aleksander Frolov

@@ -1,0 +1,15 @@
+.git
+.gitignore
+.github
+.dockerignore
+docker
+Dockerfile
+docker-compose.yml
+init.sh
+seed-recipients.sh
+README.md
+LICENSE
+.editorconfig
+.env
+.env.testing
+.env.example
